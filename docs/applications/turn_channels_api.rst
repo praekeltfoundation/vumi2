@@ -38,6 +38,15 @@ The application has the following configuration options:
 
    The default from address to use for outbound messages. Required.
 
+.. py:data:: plus_prefixed_addresses
+   :type: bool
+
+   Add a leading ``+`` if missing from contact addresses sent to Turn in inbound
+   messages and from ``recipient_id`` in status events. Remove leading ``+``
+   characters from the ``to`` address in all message requests received from Turn,
+   before looking up the last inbound message or forwarding to the transport.
+   Defaults to ``False``. Empty addresses and cached message addresses are preserved.
+
 .. py:data:: auth_token
    :type: str
 

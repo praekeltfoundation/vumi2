@@ -11,6 +11,7 @@
 - Adding middleware support 
 - Adding logging and unidecoder middleware
 - Calling BaseWorker setup on all child classes
+- Add the optional `plus_prefixed_addresses` setting to the Turn Channels API (disabled by default). When enabled, add a leading `+` if missing from contact addresses and status recipient IDs sent to Turn, and strip leading `+` characters from destination addresses received from Turn before reply lookup and forwarding. Transport addresses must be unprefixed for cached reply lookup to match.
 
 ### Fixed
 - Sphinx builds now fail on warnings, and all existing warnings/errors in the docs have been fixed

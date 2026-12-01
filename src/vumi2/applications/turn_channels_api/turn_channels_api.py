@@ -84,6 +84,9 @@ class TurnChannelsApiConfig(BaseConfig):
     # All outbound messages must be replies or have a from address.
     default_from_addr: str
 
+    # Add a leading plus for Turn contact addresses and remove it on return.
+    plus_prefixed_addresses: bool = False
+
     # Maximum time allowed (in seconds) for outbound message request handling.
     request_timeout: float = 4 * 60
 
@@ -155,7 +158,11 @@ class TurnChannelsApi(BaseWorker):
             await trio.sleep(delay)
 
         logger.debug("Consuming inbound message %s", message)
-        msg = turn_inbound_from_msg(message, message.transport_name)
+        msg = turn_inbound_from_msg(
+            message,
+            message.transport_name,
+            plus_prefixed_addresses=self.config.plus_prefixed_addresses,
+        )
         await self.message_cache.store_inbound(message)
 
         headers = {}
@@ -205,7 +212,11 @@ class TurnChannelsApi(BaseWorker):
             logger.warning("Cannot find outbound for event %s, not processing", event)
             return
 
-        ev = turn_event_from_ev(event, outbound)
+        ev = turn_event_from_ev(
+            event,
+            outbound,
+            plus_prefixed_addresses=self.config.plus_prefixed_addresses,
+        )
 
         headers = {}
 
@@ -247,18 +258,20 @@ class TurnChannelsApi(BaseWorker):
                         raise JsonDecodeError(str(e)) from e
 
                     logger.debug("Received outbound message: %s", msg_dict)
-                    if msg_dict.get("reply_to", "") == "":
+                    tom = TurnOutboundMessage.deserialise(
+                        msg_dict,
+                        default_from=self.config.default_from_addr,
+                        plus_prefixed_addresses=self.config.plus_prefixed_addresses,
+                    )
+                    inbound = None
+                    if tom.reply_to == "":
                         inbound = (
                             await self.message_cache.fetch_last_inbound_by_from_address(
-                                msg_dict["to"]
+                                tom.to
                             )
                         )
                         if inbound is not None:
-                            msg_dict["reply_to"] = inbound.message_id
-
-                    tom = TurnOutboundMessage.deserialise(
-                        msg_dict, default_from=self.config.default_from_addr
-                    )
+                            tom.reply_to = inbound.message_id
                     outbound_msg = await self.build_outbound(tom, inbound)
                     await self.message_cache.store_outbound(outbound_msg)
 

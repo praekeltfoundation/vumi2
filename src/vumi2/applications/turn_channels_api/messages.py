@@ -16,7 +16,15 @@ from vumi2.messages import (
 from ..errors import ApiUsageError
 
 
-def turn_inbound_from_msg(message: Message, channel_id: str) -> dict:
+def _plus_prefixed_address(address: str) -> str:
+    if address and not address.startswith("+"):
+        return f"+{address}"
+    return address
+
+
+def turn_inbound_from_msg(
+    message: Message, channel_id: str, *, plus_prefixed_addresses: bool = False
+) -> dict:
     """
     From
     https://whatsapp.turn.io/docs/api/channel_api#sending-inbound-messages-to-your-channel
@@ -37,17 +45,20 @@ def turn_inbound_from_msg(message: Message, channel_id: str) -> dict:
       * timestamp: (int) Unix timestamp indicating when received the message
       from the user.
     """
+    address = message.from_addr
+    if plus_prefixed_addresses:
+        address = _plus_prefixed_address(address)
     msg = {
         "contact": {
-            "id": message.from_addr,
-            "profile": {"name": message.from_addr},
+            "id": address,
+            "profile": {"name": address},
         },
         "message": {
             "type": "text",
             "text": {
                 "body": message.content,
             },
-            "from": message.from_addr,
+            "from": address,
             "id": message.message_id,
             "timestamp": str(int(message.timestamp.timestamp())),
         },
@@ -66,7 +77,9 @@ def turn_outbound_from_msg(message: Message) -> dict:
     return {"messages": [{"id": message.message_id}]}
 
 
-def turn_event_from_ev(event: Event, outbound: Message) -> dict:
+def turn_event_from_ev(
+    event: Event, outbound: Message, *, plus_prefixed_addresses: bool = False
+) -> dict:
     """
     From https://whatsapp.turn.io/docs/api/channel_api#sending-outbound-message-status-to-your-channel
 
@@ -76,12 +89,15 @@ def turn_event_from_ev(event: Event, outbound: Message) -> dict:
       are supported.
     * recipient_id (str) - The address the message was sent to.
     """
+    address = outbound.to_addr
+    if plus_prefixed_addresses:
+        address = _plus_prefixed_address(address)
     ev = {
         "status": {
             "id": event.user_message_id,
             "timestamp": str(int(event.timestamp.timestamp())),
             "status": None,
-            "recipient_id": outbound.to_addr,
+            "recipient_id": address,
         }
     }
 
@@ -137,7 +153,11 @@ class TurnOutboundMessage:
 
     @classmethod
     def deserialise(
-        cls, data: dict[str, Any], default_from: str | None = None
+        cls,
+        data: dict[str, Any],
+        default_from: str | None = None,
+        *,
+        plus_prefixed_addresses: bool = False,
     ) -> "TurnOutboundMessage":
         for key in ["context", "turn", "to"]:
             if key not in data:
@@ -148,9 +168,12 @@ class TurnOutboundMessage:
             raise ApiUsageError("Missing key: turn.text")
         if "body" not in data["turn"]["text"]:
             raise ApiUsageError("Missing key: turn.text.body")
+        address = data["to"]
+        if plus_prefixed_addresses and isinstance(address, str):
+            address = address.lstrip("+")
         return TurnOutboundMessage(
             content=data["turn"]["text"]["body"],
-            to=data["to"],
+            to=address,
             from_addr=default_from,
             reply_to=data.get("reply_to", ""),
             priority=1,

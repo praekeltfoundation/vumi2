@@ -231,14 +231,27 @@ async def test_inbound_message_amqp(tca_worker, tca_ro, http_server):
     assert req.body_json["contact"]["id"] == "456"
 
 
-async def test_inbound_message(worker_factory, http_server):
+@pytest.mark.parametrize(
+    ("config_update", "from_addr", "contact_id"),
+    [
+        ({}, "+456", "+456"),
+        ({}, "456", "456"),
+        ({"plus_prefixed_addresses": False}, "456", "456"),
+        ({"plus_prefixed_addresses": True}, "456", "+456"),
+        ({"plus_prefixed_addresses": True}, "+456", "+456"),
+        ({"plus_prefixed_addresses": True}, "", ""),
+    ],
+)
+async def test_inbound_message(
+    worker_factory, http_server, config_update, from_addr, contact_id
+):
     """
     Inbound messages are forwarded to the configured URL.
 
     This test calls the handler directly so we know when it's finished.
     """
-    msg = mkmsg("hello")
-    config = mk_config(http_server, default_from_addr=None)
+    msg = mkmsg("hello", from_addr=from_addr)
+    config = mk_config(http_server, default_from_addr=None, **config_update)
 
     async with worker_factory.with_cleanup(TurnChannelsApi, config) as tca_worker:
         await tca_worker.setup()
@@ -246,11 +259,15 @@ async def test_inbound_message(worker_factory, http_server):
             async with handle_inbound(tca_worker, msg):
                 req = await http_server.receive_req()
                 await http_server.send_rsp(RspInfo())
-    inbound = await tca_worker.message_cache.fetch_last_inbound_by_from_address("456")
+    inbound = await tca_worker.message_cache.fetch_last_inbound_by_from_address(
+        from_addr
+    )
     assert inbound == msg
     assert req.body_json["message"]["text"]["body"] == "hello"
-    assert req.body_json["contact"]["id"] == "456"
-    assert req.body_json["message"]["from"] == "456"
+    assert req.body_json["contact"]["id"] == contact_id
+    assert req.body_json["contact"]["profile"]["name"] == contact_id
+    assert req.body_json["message"]["from"] == contact_id
+    assert msg.from_addr == from_addr
 
 
 async def test_inbound_message_empty_content(worker_factory, http_server):
@@ -467,19 +484,33 @@ async def test_forward_nack(worker_factory, http_server):
     assert req.body_json["status"]["id"] == "msg-21"
 
 
-async def test_forward_ack(worker_factory, http_server):
+@pytest.mark.parametrize(
+    ("config_update", "to_addr", "recipient_id"),
+    [
+        ({}, "+1234", "+1234"),
+        ({"plus_prefixed_addresses": False}, "+1234", "+1234"),
+        ({}, "1234", "1234"),
+        ({"plus_prefixed_addresses": True}, "+1234", "+1234"),
+        ({"plus_prefixed_addresses": True}, "1234", "+1234"),
+        ({"plus_prefixed_addresses": True}, "12+34", "+12+34"),
+        ({"plus_prefixed_addresses": True}, "", ""),
+    ],
+)
+async def test_forward_ack(
+    worker_factory, http_server, config_update, to_addr, recipient_id
+):
     """
     An ack event referencing an outbound message we know about is
     forwarded over HTTP.
     """
-    outbound = mkmsg("hello", from_addr="+1234")
+    outbound = mkmsg("hello", to_addr=to_addr, from_addr="+1234")
     ev = mkev(
         "msg-21",
         EventType.ACK,
         sent_message_id=outbound.message_id,
     )
 
-    config = mk_config(http_server)
+    config = mk_config(http_server, **config_update)
 
     async with worker_factory.with_cleanup(TurnChannelsApi, config) as tca_worker:
         await tca_worker.setup()
@@ -493,6 +524,8 @@ async def test_forward_ack(worker_factory, http_server):
     assert req.headers["Content-Type"] == "application/json"
     assert req.body_json["status"]["status"] == "sent"
     assert req.body_json["status"]["id"] == "msg-21"
+    assert req.body_json["status"]["recipient_id"] == recipient_id
+    assert outbound.to_addr == to_addr
 
 
 async def test_forward_dr(worker_factory, http_server):
@@ -607,17 +640,37 @@ async def test_forward_dr_failed(worker_factory, http_server):
     assert req.body_json["status"]["id"] == "m-21"
 
 
-async def test_send_outbound(worker_factory, http_server, tca_ro):
+@pytest.mark.parametrize(
+    ("config_update", "to_addr", "expected_to_addr"),
+    [
+        ({}, "+1234", "+1234"),
+        ({"plus_prefixed_addresses": False}, "+1234", "+1234"),
+        ({"plus_prefixed_addresses": True}, "+1234", "1234"),
+        ({"plus_prefixed_addresses": True}, "1234", "1234"),
+        ({"plus_prefixed_addresses": True}, "+++12+34", "12+34"),
+    ],
+)
+@pytest.mark.parametrize("reply_to", ["", "previous-message-id"])
+async def test_send_outbound(
+    worker_factory,
+    http_server,
+    tca_ro,
+    config_update,
+    to_addr,
+    expected_to_addr,
+    reply_to,
+):
     """
     An outbound message received over HTTP is forwarded over AMQP.
 
     We don't store anything if event_url is unset.
     """
-    body = mkoutbound("foo")
+    body = mkoutbound("foo", to=to_addr, reply_to=reply_to)
 
     config = mk_config(
         http_server,
         None,
+        **config_update,
     )
 
     async with worker_factory.with_cleanup(TurnChannelsApi, config) as tca_worker:
@@ -640,7 +693,7 @@ async def test_send_outbound(worker_factory, http_server, tca_ro):
     assert uuid.hex == message_id
     assert uuid.version == 4
 
-    assert outbound.to_addr == "+1234"
+    assert outbound.to_addr == expected_to_addr
     assert outbound.from_addr == "None"
     assert outbound.in_reply_to is None
     assert outbound.transport_name == "tca-test"
@@ -649,18 +702,23 @@ async def test_send_outbound(worker_factory, http_server, tca_ro):
     assert outbound.session_event == Session.CLOSE
 
 
-async def test_send_outbound_reply(worker_factory, http_server, tca_ro):
+@pytest.mark.parametrize("plus_prefixed_addresses", [False, True])
+async def test_send_outbound_reply(
+    worker_factory, http_server, tca_ro, plus_prefixed_addresses
+):
     """
     An outbound message received over HTTP is forwarded over AMQP.
 
     We don't store anything if event_url is unset.
     """
-    inbound = mkmsg("hello", from_addr="+1234")
+    from_addr = "1234" if plus_prefixed_addresses else "+1234"
+    inbound = mkmsg("hello", from_addr=from_addr)
     body = mkoutbound("foo")
 
     config = mk_config(
         http_server,
         None,
+        plus_prefixed_addresses=plus_prefixed_addresses,
     )
 
     async with worker_factory.with_cleanup(TurnChannelsApi, config) as tca_worker:
@@ -684,7 +742,7 @@ async def test_send_outbound_reply(worker_factory, http_server, tca_ro):
     assert uuid.hex == message_id
     assert uuid.version == 4
 
-    assert outbound.to_addr == "+1234"
+    assert outbound.to_addr == from_addr
     assert outbound.from_addr == "123"
     assert outbound.in_reply_to == inbound.message_id
     assert outbound.transport_name == "tca-test"
