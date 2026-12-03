@@ -1,5 +1,7 @@
 # Changelog
 
+The format is based on [Keep a Changelog](https://keepachangelog.com/).
+
 ## [0.3.3-dev] - UNRELEASED
 ### Added
 - Add handling for failed delivery statuses
@@ -12,9 +14,20 @@
 - Adding logging and unidecoder middleware
 - Calling BaseWorker setup on all child classes
 - Add the optional `plus_prefixed_addresses` setting to the Turn Channels API (disabled by default). When enabled, add a leading `+` if missing from contact addresses and status recipient IDs sent to Turn, and strip leading `+` characters from destination addresses received from Turn before reply lookup and forwarding. Transport addresses must be unprefixed for cached reply lookup to match.
+- Gracefully shut down workers on SIGTERM and SIGINT, waiting for worker resources and AMQP connections to close.
+
+### Changed
+- Switch Docker images to Python 3.12 slim Trixie, remove tini, and make `vumi2` available on PATH.
+
+### Security
+- Update certifi from 2026.7.22 to 2026.10.18 (#111).
+- Update Werkzeug from 3.1.8 to 3.1.9 (#110).
+- Update urllib3 from 2.7.0 to 2.8.0 (#109).
+- Replace the unsupported Debian Bullseye Docker base with Trixie, pin Python and uv images by digest, and run as a non-root user with root-owned application files that the runtime user cannot modify.
 
 ### Fixed
 - Sphinx builds now fail on warnings, and all existing warnings/errors in the docs have been fixed
+- Return exit code 0 after successful worker shutdown instead of printing the worker object and exiting with code 1.
 
 ## [0.3.2] - 2025-01-22
 ### Added
