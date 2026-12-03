@@ -1,11 +1,14 @@
 import contextlib
 import io
+import signal
 from argparse import ArgumentParser
 from pathlib import Path
 from textwrap import dedent
 
 import pytest
+import trio
 from trio import fail_after
+from trio.testing import wait_all_tasks_blocked
 
 from vumi2.class_helpers import class_from_string
 from vumi2.cli import (
@@ -68,6 +71,67 @@ async def test_run_worker(nursery):
         assert worker._closed.is_set()
 
 
+@pytest.mark.parametrize("shutdown_signal", [signal.SIGTERM, signal.SIGINT])
+@pytest.mark.parametrize("during_setup", [False, True])
+async def test_signal_closes_worker_and_amqp(
+    monkeypatch, shutdown_signal, during_setup
+):
+    """Signals allow worker cleanup to finish before closing AMQP and returning."""
+    setup_started = trio.Event()
+    finish_setup = trio.Event()
+    cleanup_started = trio.Event()
+    finish_cleanup = trio.Event()
+    stopped = trio.Event()
+    closed = []
+
+    class Worker(BaseWorker):
+        async def setup(self):
+            setup_started.set()
+            await finish_setup.wait()
+
+        async def aclose(self):
+            cleanup_started.set()
+            await finish_cleanup.wait()
+            await super().aclose()
+            closed.append("worker")
+
+    @contextlib.asynccontextmanager
+    async def amqp_client(config):
+        yield None
+        await trio.lowlevel.checkpoint()
+        closed.append("amqp")
+
+    monkeypatch.setattr("vumi2.cli.create_amqp_client", amqp_client)
+    previous_handler = signal.getsignal(shutdown_signal)
+
+    async def run():
+        await run_worker(Worker, ["worker", "vumi2.workers.BaseWorker"])
+        stopped.set()
+
+    with fail_after(2):
+        async with trio.open_nursery() as nursery:
+            if not during_setup:
+                finish_setup.set()
+            nursery.start_soon(run)
+            await setup_started.wait()
+            signal.raise_signal(shutdown_signal)
+            if during_setup:
+                await wait_all_tasks_blocked()
+                assert not cleanup_started.is_set()
+                finish_setup.set()
+            await cleanup_started.wait()
+            assert not stopped.is_set()
+            assert closed == []
+            # Repeated signals must not interrupt cleanup.
+            signal.raise_signal(shutdown_signal)
+            await wait_all_tasks_blocked()
+            finish_cleanup.set()
+            await stopped.wait()
+
+    assert closed == ["worker", "amqp"]
+    assert signal.getsignal(shutdown_signal) == previous_handler
+
+
 def _get_main_command_output(args: list[str]) -> str:
     err = None
     output = io.StringIO()
@@ -88,6 +152,20 @@ def test_main_print_help():
     parser.print_help(help_text)
 
     assert output == help_text.getvalue()
+
+
+def test_main_worker_shutdown_returns_success(monkeypatch):
+    """A stopped worker must not become the console script's exit status."""
+    args = ["worker", "vumi2.workers.BaseWorker"]
+
+    async def stopped_worker(worker_cls, worker_args):
+        assert worker_cls is BaseWorker
+        assert worker_args == args
+        return object()
+
+    monkeypatch.setattr("vumi2.cli.run_worker", stopped_worker)
+
+    assert main(args) is None
 
 
 # TODO: Improve all the above tests to differentiate by behaviour rather than

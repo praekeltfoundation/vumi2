@@ -1,7 +1,9 @@
 import argparse
 import logging
+import signal
 import sys
 from collections.abc import Iterable
+from contextlib import asynccontextmanager
 
 import trio
 from attrs import Attribute
@@ -78,15 +80,50 @@ async def run_worker(
     parsed_args = parser.parse_args(args=args)
     config = load_config(cls=get_config_class(worker_cls), cli=parsed_args)
     logging.basicConfig(level=config.log_level)
-    async with create_amqp_client(config) as amqp_connection:
+    async with _shutdown_signals() as shutdown:
+        async with create_amqp_client(config) as amqp_connection:
+            async with trio.open_nursery() as nursery:
+                async with worker_cls(
+                    nursery=nursery, amqp_connection=amqp_connection, config=config
+                ) as worker:
+                    await worker.setup()
+                    task_status.started(worker)
+                    await _wait_for_shutdown(worker, shutdown)
+                return worker
+
+
+@asynccontextmanager
+async def _shutdown_signals():
+    shutdown = trio.Event()
+    with trio.open_signal_receiver(signal.SIGTERM, signal.SIGINT) as signals:
         async with trio.open_nursery() as nursery:
-            async with worker_cls(
-                nursery=nursery, amqp_connection=amqp_connection, config=config
-            ) as worker:
-                await worker.setup()
-                task_status.started(worker)
-                await worker._closed.wait()
-            return worker
+
+            async def receive_signals():
+                async for received in signals:
+                    logging.info(
+                        "Received %s, shutting down", signal.Signals(received).name
+                    )
+                    shutdown.set()
+
+            nursery.start_soon(receive_signals)
+            try:
+                yield shutdown
+            finally:
+                nursery.cancel_scope.cancel()
+
+
+async def _wait_for_shutdown(worker: BaseWorker, shutdown: trio.Event):
+    async with trio.open_nursery() as nursery:
+
+        async def wait_for_signal():
+            await shutdown.wait()
+            nursery.cancel_scope.cancel()
+
+        nursery.start_soon(wait_for_signal)
+        await worker._closed.wait()
+        # Stop listening if the worker closes itself. Only this wait is cancelled;
+        # the worker's context manager performs cleanup outside this nursery.
+        nursery.cancel_scope.cancel()
 
 
 def main(args=sys.argv[1:]):
@@ -103,6 +140,7 @@ def main(args=sys.argv[1:]):
             parser.print_help()
             print(str(e))
             exit(1)
-        return trio.run(run_worker, worker_cls, args)
+        trio.run(run_worker, worker_cls, args)
+        return
 
     parser.parse_args(args=args)
