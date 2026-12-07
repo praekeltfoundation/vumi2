@@ -70,6 +70,7 @@ To release a new version, follow these steps:
 1. In one commit on the `main` branch:
    - Update the version number in `pyproject.toml` to the release version
    - Replace the UNRELEASED header in `CHANGELOG.md` with the release version and date
+   - Run `uv lock` to update the lockfile
 1. Tag the release commit with the release version (for example, `v0.2.1` for version `0.2.1`)
 1. Push the release commit and tag
 1. In one commit on the `main` branch:
