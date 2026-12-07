@@ -2,7 +2,7 @@
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
-## [0.3.3-dev] - UNRELEASED
+## [0.3.3] - 2026-12-07
 ### Added
 - Add handling for failed delivery statuses
 - Message cache for storing inbound messages
