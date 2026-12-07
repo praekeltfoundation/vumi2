@@ -1,6 +1,6 @@
 [project]
 name = "vumi2"
-version = "0.3.3"
+version = "0.3.4-dev"
 description = "Vumi, but with Python3 and Trio async"
 authors = [
     { name = "Praekelt.org", email = "dev@praekelt.org" },
