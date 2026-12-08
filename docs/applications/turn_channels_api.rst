@@ -80,7 +80,7 @@ The application has the following configuration options:
 .. py:data:: message_cache_class
    :type: str
 
-   The message cache class to use for storing inbound messages. Defaults to ``MemoryMessageCache``.
+   The message cache class to use for storing inbound and outbound messages. Outbound messages are cached to correlate status events. Defaults to ``MemoryMessageCache``.
 
 .. py:data:: message_cache_config
    :type: dict
@@ -194,22 +194,33 @@ Events ``POST``\ed to :py:data:`turn_api_url`/statuses have the following format
 
 .. http:post:: /<turn_api_url>/statuses
 
-   :<json str user_message_id: The UUID of the message the event is for.
+   :<json dict status: The message status information.
 
-   :<json str timestamp: The timestamp at which the event occurred.
+   :<json str status.id: The original outbound message UUID, returned in ``messages[].id`` when Turn submitted the message.
 
-   :<json str status: The status of the event. One of: sent, delivered.
+   :<json str status.timestamp: Unix timestamp in seconds, encoded as a string, at which the event occurred.
 
-Events are posted to the message's ``event_url`` after the message is submitted to the provider, and when delivery reports are received. The default settings allow events to arrive for up to 24 hours; any further events will not be forwarded.
+   :<json str status.status: The message status. One of: sent, delivered, failed.
+
+   :<json str status.recipient_id: The destination address of the outbound message, adjusted according to :py:data:`plus_prefixed_addresses`.
+
+Events are posted to ``<turn_api_url>/statuses`` after the message is submitted to the provider, and when delivery reports are received.
+
+Events are matched to cached outbound messages by their original message ID.
+
+Events without a matching cached outbound message are logged and skipped. The default ``MemoryMessageCache`` retains outbound messages for one hour, configurable through ``message_cache_config.timeout`` in seconds. Its contents are lost when the worker restarts and are not shared between worker instances.
 
 **Request example**:
 
 .. code-block:: json
 
    {
-     "user_message_id": "msg-uuid-1234",
-     "timestamp": "2015-06-15 13:00:00",
-     "status": "sent"
+     "status": {
+       "id": "message-uuid-5678",
+       "timestamp": "1785758400",
+       "status": "sent",
+       "recipient_id": "+26612345678"
+     }
    }
 
 **Event types**
@@ -222,7 +233,9 @@ Sent later when (or if) delivery reports are received:
 
 * ``delivered``: provider confirmed that the message was delivered.
 
-In the case where the delivery fails, Turn does not currently accept a failed status, so we send a ``sent`` event.
+* ``failed``: provider reported delivery failure.
+
+A NACK indicating that the provider rejected the submission is also forwarded as ``failed``. A pending delivery report is forwarded as ``sent``.
 
 
 .. _turn-state-caches:
@@ -230,7 +243,7 @@ In the case where the delivery fails, Turn does not currently accept a failed st
 Turn state caches
 ^^^^^^^^^^^^^^^^^
 
-A in-memory cache that stores the last inbound message for each user. This is used to link outgoing messages to incoming messages, which is required for USSD flows.
+The message cache stores inbound messages to link outgoing messages to the last inbound message for each user, which is required for USSD flows. It also stores outbound messages to correlate ACKs, NACKs, and delivery reports with their original messages.
 
 In memory state cache
 """""""""""""""""""""
