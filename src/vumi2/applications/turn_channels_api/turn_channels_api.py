@@ -294,7 +294,6 @@ class TurnChannelsApi(BaseWorker):
 
     async def _verify_hmac(self, request_data: str) -> None:
         if self.config.turn_hmac_secret:
-            logger.info("Verifying HMAC signature")
             h = hmac.new(
                 self.config.turn_hmac_secret.encode(),
                 request_data.encode(),
@@ -302,9 +301,6 @@ class TurnChannelsApi(BaseWorker):
             ).digest()
             computed_signature = base64.b64encode(h).decode("utf-8")
             signature = request.headers.get("X-Turn-Hook-Signature", "")
-            logger.info(
-                f"Signature from Turn: {signature}.Computed: {computed_signature}"
-            )
             if not hmac.compare_digest(computed_signature, signature):
                 raise SignatureMismatchError()
 
