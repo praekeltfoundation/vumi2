@@ -4,8 +4,10 @@ from logging import getLogger
 from typing import Any
 
 from attrs import define, field
+from attrs.validators import min_len
 from httpx2 import AsyncClient
 from quart import request
+from quart_auth import basic_auth_required
 from trio import move_on_after
 
 from vumi2.class_helpers import class_from_string
@@ -61,6 +63,10 @@ class JunebugMessageApiConfig(BaseConfig):
     # AMQP connector name. This is also used as `transport_name` for non-reply
     # outbound messages and `channel_id` for events.
     connector_name: str
+
+    # HTTP Basic credentials required to submit outbound messages.
+    auth_username: str = field(validator=min_len(1))
+    auth_password: str = field(validator=min_len(1), repr=redact)
 
     # The URL to POST inbound messages to.
     mo_message_url: str
@@ -118,6 +124,10 @@ class JunebugMessageApi(BaseWorker):
 
     async def setup(self) -> None:
         await super().setup()
+        self.http.app.config.update(
+            QUART_AUTH_BASIC_USERNAME=self.config.auth_username,
+            QUART_AUTH_BASIC_PASSWORD=self.config.auth_password,
+        )
         state_cache_class = class_from_string(self.config.state_cache_class)
         self.state_cache = state_cache_class(self.config.state_cache_config)
         self.connector = await self.setup_receive_inbound_connector(
@@ -200,6 +210,7 @@ class JunebugMessageApi(BaseWorker):
         if cs.cancelled_caught:
             logger.error(LOG_EV_HTTP_TIMEOUT, {"timeout": timeout, "event": ev})
 
+    @basic_auth_required()
     async def http_send_message(self) -> tuple[str | dict, int, dict[str, str]]:  # type: ignore (TODO: Fix this)
         _message_id = generate_message_id()
         try:

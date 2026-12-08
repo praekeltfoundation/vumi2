@@ -895,6 +895,19 @@ wheels = [
 ]
 
 [[package]]
+name = "quart-auth"
+version = "0.12.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "quart", version = "0.22.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.13'" },
+    { name = "quart", version = "0.23.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.13'" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/81/7d/85fd311098ad8797b95980afe635b9705ddd499442951f5cc03227af0f19/quart_auth-0.12.0.tar.gz", hash = "sha256:245e0e52417f29a344cbbd59028b0728a43c035b0795eeab08acb1e84ae1e728", size = 11042, upload-time = "2026-08-29T10:50:22.858Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/ce/6b/e902def52a0c1c32bf872d87eb76cf4bf6109d015ac8c9e6768894676c8d/quart_auth-0.12.0-py3-none-any.whl", hash = "sha256:776b76d0ff33a350e77392fe90f2d652361861e09d04d0ebbaf85f7437b1b31a", size = 9836, upload-time = "2026-08-29T10:50:21.303Z" },
+]
+
+[[package]]
 name = "quart-trio"
 version = "0.12.0"
 source = { registry = "https://pypi.org/simple" }
@@ -1264,7 +1277,7 @@ wheels = [
 
 [[package]]
 name = "vumi2"
-version = "0.3.4.dev0"
+version = "0.4.0.dev0"
 source = { editable = "." }
 dependencies = [
     { name = "anyio" },
@@ -1275,6 +1288,7 @@ dependencies = [
     { name = "hypercorn" },
     { name = "prometheus-client" },
     { name = "pyyaml" },
+    { name = "quart-auth" },
     { name = "quart-trio", version = "0.12.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.13'" },
     { name = "quart-trio", version = "0.13.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.13'" },
     { name = "sentry-sdk" },
@@ -1307,6 +1321,7 @@ requires-dist = [
     { name = "hypercorn", specifier = ">=0.16.0" },
     { name = "prometheus-client", specifier = ">=0.22.1" },
     { name = "pyyaml", specifier = ">=6.0.1" },
+    { name = "quart-auth", specifier = ">=0.12.0" },
     { name = "quart-trio", specifier = ">=0.11.1" },
     { name = "sentry-sdk", specifier = ">=2.8.0,<3.0.0" },
     { name = "smpp-pdu3", specifier = ">=0.6,<0.7" },

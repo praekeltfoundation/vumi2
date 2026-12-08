@@ -39,13 +39,32 @@ def test_redact_always_hides_entire_value(value):
         (SmppTransceiverTransportConfig, {}, "password"),
         (
             JunebugMessageApiConfig,
-            {"connector_name": "test", "mo_message_url": "https://example.org"},
+            {
+                "connector_name": "test",
+                "mo_message_url": "https://example.org",
+                "auth_username": "message-user",
+                "auth_password": "message-password",
+            },
             "mo_message_url_auth_token",
         ),
         (
             JunebugMessageApiConfig,
-            {"connector_name": "test", "mo_message_url": "https://example.org"},
+            {
+                "connector_name": "test",
+                "mo_message_url": "https://example.org",
+                "auth_username": "message-user",
+                "auth_password": "message-password",
+            },
             "default_event_auth_token",
+        ),
+        (
+            JunebugMessageApiConfig,
+            {
+                "connector_name": "test",
+                "mo_message_url": "https://example.org",
+                "auth_username": "message-user",
+            },
+            "auth_password",
         ),
         (
             TurnChannelsApiConfig,
@@ -102,6 +121,23 @@ async def test_worker_startup_redacts_nested_config(nursery, caplog):
 
 def deserialise(config: dict) -> BaseConfig:
     return structure(config, BaseConfig)
+
+
+@pytest.mark.parametrize("field", ["auth_username", "auth_password"])
+@pytest.mark.parametrize("value", [None, ""])
+def test_junebug_requires_nonempty_credentials(field, value):
+    config = {
+        "connector_name": "test",
+        "mo_message_url": "https://example.org",
+        "auth_username": "message-user",
+        "auth_password": "message-password",
+    }
+    if value is None:
+        config.pop(field)
+    else:
+        config[field] = value
+    with pytest.raises(ClassValidationError):
+        structure(config, JunebugMessageApiConfig)
 
 
 def test_default_base_config():

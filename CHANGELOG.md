@@ -2,13 +2,14 @@
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
-## [0.3.4-dev] - UNRELEASED
+## [0.4.0-dev] - UNRELEASED
 
 ### Fixed
 - Look up Turn Channels API outbound messages by `user_message_id` when forwarding events, so delivery reports and NACKs without `sent_message_id` are processed correctly.
 
 ### Security
 
+- Require HTTP Basic authentication for Junebug message submission using the normal worker configuration fields `auth_username` and `auth_password`. Existing deployments must configure credentials and update clients; `/health` remains unauthenticated.
 - Fully redact AMQP and SMPP passwords, API authentication tokens, the Turn HMAC secret, AMQP URLs, and Sentry DSNs when logging configuration objects.
 - Redact HTTP header values outside a diagnostic allowlist in HTTP RPC and AAT USSD request, response, and timeout logs.
 - Remove message-content debug prints from the Unidecoder middleware.
