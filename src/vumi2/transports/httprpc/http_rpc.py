@@ -1,6 +1,8 @@
+from collections.abc import Mapping
 from logging import getLogger
 
 from attrs import Factory, define
+from attrs import field as attrs_field
 from quart import request
 from quart.datastructures import Headers
 from trio import Event as TrioEvent
@@ -13,6 +15,36 @@ from vumi2.workers import BaseConfig, BaseWorker
 logger = getLogger(__name__)
 
 
+# Keep this allowlist narrow: custom headers may contain credentials. Header
+# names remain visible, but only these diagnostic values are included in logs.
+LOGGABLE_HEADERS = frozenset(
+    {
+        "accept",
+        "accept-encoding",
+        "cache-control",
+        "content-length",
+        "content-type",
+        "host",
+        "pragma",
+        "user-agent",
+        "x-envoy-expected-rq-timeout-ms",
+        "x-forwarded-proto",
+        "x-request-id",
+        "x-request-start",
+    }
+)
+
+
+def redact_headers(headers: Headers | Mapping[str, str]) -> str:
+    """Return a redacted header repr without changing values used for HTTP."""
+    return repr(
+        [
+            (name, value if name.lower() in LOGGABLE_HEADERS else "[REDACTED]")
+            for name, value in headers.items()
+        ]
+    )
+
+
 @define
 class HttpRpcConfig(BaseConfig):
     transport_name: str = "http_rpc"
@@ -23,7 +55,7 @@ class HttpRpcConfig(BaseConfig):
 @define
 class Request:
     method: str
-    headers: Headers
+    headers: Headers = attrs_field(repr=redact_headers)
     args: MultiDict
     data: str | bytes
     event: TrioEvent = Factory(TrioEvent)
@@ -33,7 +65,7 @@ class Request:
 class Response:
     data: str | dict
     code: int
-    headers: dict[str, str]
+    headers: dict[str, str] = attrs_field(repr=redact_headers)
 
 
 class HttpRpcTransport(BaseWorker):
@@ -77,7 +109,7 @@ class HttpRpcTransport(BaseWorker):
             message_id,
             request.method,
             request.url,
-            request.headers,
+            redact_headers(request.headers),
         )
         return "", 504, {}
 
@@ -139,7 +171,11 @@ class HttpRpcTransport(BaseWorker):
     ) -> None:
         headers = {} if headers is None else headers
         logger.debug(
-            "Finishing request %s with %s %s %s", request_id, code, headers, data
+            "Finishing request %s with %s %s %s",
+            request_id,
+            code,
+            redact_headers(headers),
+            data,
         )
         self.results[request_id] = Response(data=data, code=code, headers=headers)
         request = self.requests.pop(request_id)
