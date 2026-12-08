@@ -98,7 +98,7 @@ class TurnChannelsApiConfig(BaseConfig):
     # Secret key used to sign outbound messages.
     turn_hmac_secret: str
 
-    # Message cache class to use for storing inbound messages.
+    # Message cache for inbound reply lookup and outbound event correlation.
     message_cache_class: str = f"{message_caches.__name__}.MemoryMessageCache"
     message_cache_config: dict = field(factory=dict)
 
@@ -202,12 +202,12 @@ class TurnChannelsApi(BaseWorker):
 
     async def handle_event(self, event: Event) -> None:
         """
-        Send the vumi event as an HTTP request to the cached event URL
-        for the associated outbound message.
+        Find the outbound by user_message_id and forward its event to Turn's
+        statuses endpoint.
         """
         logger.debug("Consuming event %s", event)
 
-        outbound = await self.message_cache.fetch_outbound(event.sent_message_id)
+        outbound = await self.message_cache.fetch_outbound(event.user_message_id)
         if outbound is None:
             logger.warning("Cannot find outbound for event %s, not processing", event)
             return

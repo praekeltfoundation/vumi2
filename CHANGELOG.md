@@ -4,6 +4,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [0.3.4-dev] - UNRELEASED
 
+### Fixed
+- Look up Turn Channels API outbound messages by `user_message_id` when forwarding events, so delivery reports and NACKs without `sent_message_id` are processed correctly.
 
 ## [0.3.3] - 2026-12-07
 ### Added

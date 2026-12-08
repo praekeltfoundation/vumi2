@@ -420,7 +420,7 @@ async def test_forward_ack_bad_response(tca_worker, http_server, caplog):
     """
     outbound = mkmsg("hello", from_addr="+1234")
     await tca_worker.message_cache.store_outbound(outbound)
-    ev = mkev("msg-21", EventType.ACK, sent_message_id=outbound.message_id)
+    ev = mkev(outbound.message_id, EventType.ACK, sent_message_id="transport-msg-21")
 
     with fail_after(2):
         async with handle_event(tca_worker, ev):
@@ -445,7 +445,9 @@ async def test_forward_ack_too_slow(worker_factory, http_server, caplog):
     async with worker_factory.with_cleanup(TurnChannelsApi, config) as tca_worker:
         await tca_worker.setup()
         await tca_worker.message_cache.store_outbound(outbound)
-        ev = mkev("msg-21", EventType.ACK, sent_message_id=outbound.message_id)
+        ev = mkev(
+            outbound.message_id, EventType.ACK, sent_message_id="transport-msg-21"
+        )
         with fail_after(5):
             async with handle_event(tca_worker, ev):
                 await http_server.receive_req()
@@ -462,10 +464,9 @@ async def test_forward_nack(worker_factory, http_server):
     """
     outbound = mkmsg("hello", from_addr="+1234")
     ev = mkev(
-        "msg-21",
+        outbound.message_id,
         EventType.NACK,
         nack_reason="KaBooM!",
-        sent_message_id=outbound.message_id,
     )
 
     config = mk_config(http_server)
@@ -481,7 +482,7 @@ async def test_forward_nack(worker_factory, http_server):
     assert req.path == "statuses"
     assert req.headers["Content-Type"] == "application/json"
     assert req.body_json["status"]["status"] == "failed"
-    assert req.body_json["status"]["id"] == "msg-21"
+    assert req.body_json["status"]["id"] == outbound.message_id
 
 
 @pytest.mark.parametrize(
@@ -505,9 +506,9 @@ async def test_forward_ack(
     """
     outbound = mkmsg("hello", to_addr=to_addr, from_addr="+1234")
     ev = mkev(
-        "msg-21",
+        outbound.message_id,
         EventType.ACK,
-        sent_message_id=outbound.message_id,
+        sent_message_id="transport-msg-21",
     )
 
     config = mk_config(http_server, **config_update)
@@ -523,7 +524,7 @@ async def test_forward_ack(
     assert req.path == "statuses"
     assert req.headers["Content-Type"] == "application/json"
     assert req.body_json["status"]["status"] == "sent"
-    assert req.body_json["status"]["id"] == "msg-21"
+    assert req.body_json["status"]["id"] == outbound.message_id
     assert req.body_json["status"]["recipient_id"] == recipient_id
     assert outbound.to_addr == to_addr
 
@@ -535,10 +536,9 @@ async def test_forward_dr(worker_factory, http_server):
     """
     outbound = mkmsg("hello", from_addr="+1234")
     ev = mkev(
-        "m-21",
+        outbound.message_id,
         EventType.DELIVERY_REPORT,
         delivery_status=DeliveryStatus.PENDING,
-        sent_message_id=outbound.message_id,
     )
 
     config = mk_config(http_server)
@@ -554,20 +554,18 @@ async def test_forward_dr(worker_factory, http_server):
     assert req.path == "statuses"
     assert req.headers["Content-Type"] == "application/json"
     assert req.body_json["status"]["status"] == "sent"
-    assert req.body_json["status"]["id"] == "m-21"
+    assert req.body_json["status"]["id"] == outbound.message_id
 
 
 async def test_forward_dr_no_outbound(worker_factory, http_server, caplog):
     """
-    A delivery report event referencing an outbound message we know
-    about is forwarded over HTTP.
+    A delivery report referencing an unknown outbound is logged and skipped.
     """
     outbound = mkmsg("hello", from_addr="+1234")
     ev = mkev(
-        "m-21",
+        outbound.message_id,
         EventType.DELIVERY_REPORT,
         delivery_status=DeliveryStatus.PENDING,
-        sent_message_id=outbound.message_id,
     )
 
     config = mk_config(http_server)
@@ -589,10 +587,9 @@ async def test_forward_dr_delivered(worker_factory, http_server):
     """
     outbound = mkmsg("hello", from_addr="+1234")
     ev = mkev(
-        "m-21",
+        outbound.message_id,
         EventType.DELIVERY_REPORT,
         delivery_status=DeliveryStatus.DELIVERED,
-        sent_message_id=outbound.message_id,
     )
 
     config = mk_config(http_server)
@@ -608,7 +605,7 @@ async def test_forward_dr_delivered(worker_factory, http_server):
     assert req.path == "statuses"
     assert req.headers["Content-Type"] == "application/json"
     assert req.body_json["status"]["status"] == "delivered"
-    assert req.body_json["status"]["id"] == "m-21"
+    assert req.body_json["status"]["id"] == outbound.message_id
 
 
 async def test_forward_dr_failed(worker_factory, http_server):
@@ -618,10 +615,9 @@ async def test_forward_dr_failed(worker_factory, http_server):
     """
     outbound = mkmsg("hello", from_addr="+1234")
     ev = mkev(
-        "m-21",
+        outbound.message_id,
         EventType.DELIVERY_REPORT,
         delivery_status=DeliveryStatus.FAILED,
-        sent_message_id=outbound.message_id,
     )
 
     config = mk_config(http_server)
@@ -637,7 +633,7 @@ async def test_forward_dr_failed(worker_factory, http_server):
     assert req.path == "statuses"
     assert req.headers["Content-Type"] == "application/json"
     assert req.body_json["status"]["status"] == "failed"
-    assert req.body_json["status"]["id"] == "m-21"
+    assert req.body_json["status"]["id"] == outbound.message_id
 
 
 @pytest.mark.parametrize(
