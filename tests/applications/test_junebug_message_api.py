@@ -2,6 +2,7 @@ import json
 import logging
 from base64 import b64encode
 from contextlib import asynccontextmanager
+from unittest.mock import AsyncMock
 
 import pytest
 from attrs import define, field
@@ -125,11 +126,21 @@ async def post_outbound(
     worker: JunebugMessageApi, msg_dict: dict, path="/messages"
 ) -> bytes:
     client = worker.http.app.test_client()
-    headers = {"Content-Type": "application/json"}
+    headers = {
+        "Content-Type": "application/json",
+        "Authorization": basic_auth_header(
+            worker.config.auth_username, worker.config.auth_password
+        ),
+    }
     async with client.request(path=path, method="POST", headers=headers) as connection:  # type: ignore (type confusion)
         await connection.send(json.dumps(msg_dict).encode())
         await connection.send_complete()
         return await connection.receive()
+
+
+def basic_auth_header(username: str, password: str) -> str:
+    credentials = b64encode(f"{username}:{password}".encode()).decode()
+    return f"Basic {credentials}"
 
 
 @pytest.fixture
@@ -142,6 +153,8 @@ def mk_config(http_server: HttpServer, **config_update) -> dict:
         "connector_name": "jma-test",
         "http_bind": "localhost:0",
         "mo_message_url": f"{http_server.bind}/message",
+        "auth_username": "message-user",
+        "auth_password": "message-password",
     }
     return {**config, **config_update}
 
@@ -565,20 +578,76 @@ async def test_forward_dr(jma_worker, http_server):
     assert req.body_json["message_id"] == "m-21"
 
 
-async def test_send_outbound(jma_worker, jma_ro, caplog):
+@pytest.mark.parametrize("base_url_path", ["", "/channels/test-channel"])
+@pytest.mark.parametrize(
+    "authorization",
+    [
+        None,
+        "Basic !!!",
+        "Basic bm9jb2xvbg==",  # No colon separating username and password.
+        "Bearer message-password",
+        basic_auth_header("wrong-user", "message-password"),
+        basic_auth_header("message-user", "wrong-password"),
+    ],
+)
+async def test_send_outbound_requires_basic_auth(
+    worker_factory, http_server, monkeypatch, base_url_path, authorization
+):
+    config = mk_config(http_server, base_url_path=base_url_path)
+    async with worker_factory.with_cleanup(JunebugMessageApi, config) as worker:
+        await worker.setup()
+        publish = AsyncMock()
+        store = AsyncMock()
+        monkeypatch.setattr(worker.connector, "publish_outbound", publish)
+        monkeypatch.setattr(worker.state_cache, "store_event_http_info", store)
+        headers = {} if authorization is None else {"Authorization": authorization}
+        client = worker.http.app.test_client()
+        body = mkoutbound("foo", event_url="https://example.org/events")
+        response = await client.post(
+            worker.config.url("/messages"), json=body, headers=headers
+        )
+
+        assert response.status_code == 401
+        assert response.headers["WWW-Authenticate"].lower().startswith("basic")
+        publish.assert_not_awaited()
+        store.assert_not_awaited()
+
+        # Authentication must run before JSON parsing too.
+        response = await client.post(
+            worker.config.url("/messages"), data="invalid-json", headers=headers
+        )
+        assert response.status_code == 401
+
+
+async def test_health_does_not_require_auth(jma_worker):
+    response = await jma_worker.http.app.test_client().get("/health")
+    assert response.status_code == 200
+    assert (await response.get_json())["health"] == "ok"
+
+
+@pytest.mark.parametrize("base_url_path", ["", "/channels/test-channel"])
+async def test_send_outbound(
+    worker_factory, http_server, jma_ro, caplog, base_url_path
+):
     """
     An outbound message received over HTTP is forwarded over AMQP.
 
     We don't store anything if event_url is unset.
     """
-    body = mkoutbound("foo")
+    config = mk_config(http_server, base_url_path=base_url_path)
     caplog.set_level(
         logging.DEBUG,
         logger="vumi2.applications.junebug_message_api.junebug_message_api",
     )
-    with fail_after(2):
-        response = await post_outbound(jma_worker, body)
-        outbound = await jma_ro.consume_outbound()
+    async with worker_factory.with_cleanup(JunebugMessageApi, config) as jma_worker:
+        await jma_worker.setup()
+        with fail_after(2):
+            response = await post_outbound(
+                jma_worker, mkoutbound("foo"), path=jma_worker.config.url("/messages")
+            )
+            outbound = await jma_ro.consume_outbound()
+
+        assert await fetch_ehi(jma_worker, outbound.message_id) is None
 
     assert parse_send_message_response(response) == {
         "status": 201,
@@ -603,7 +672,6 @@ async def test_send_outbound(jma_worker, jma_ro, caplog):
     assert outbound.helper_metadata == {}
     assert outbound.content == "foo"
 
-    assert await fetch_ehi(jma_worker, outbound.message_id) is None
     [request_log] = [r for r in caplog.records if "Received outbound message" in r.msg]
     assert "event_auth_token" not in request_log.getMessage()
     assert "event_url" not in request_log.getMessage()
@@ -729,7 +797,14 @@ async def test_send_outbound_invalid_json(jma_worker):
     """
     with fail_after(2):
         client = jma_worker.http.app.test_client()
-        async with client.request(path="/messages", method="POST") as connection:
+        headers = {
+            "Authorization": basic_auth_header(
+                jma_worker.config.auth_username, jma_worker.config.auth_password
+            )
+        }
+        async with client.request(
+            path="/messages", method="POST", headers=headers
+        ) as connection:
             await connection.send(b"gimme r00t?")
             await connection.send_complete()
             response = await connection.receive()

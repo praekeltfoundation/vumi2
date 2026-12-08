@@ -22,6 +22,19 @@ All the configuration items from the base worker (see :ref:`base-worker-configur
 
    The name of the AMQP queue to publish outbound message on, and to consume inbound messages and events from. Required.
 
+.. py:data:: auth_username
+   :type: str
+
+   The HTTP Basic authentication username clients must use when calling the Junebug HTTP API at ``<base_url_path>/messages``. Required and must not be empty.
+
+.. py:data:: auth_password
+   :type: str
+
+   The HTTP Basic authentication password clients must use when calling the Junebug HTTP API at ``<base_url_path>/messages``. Required and must not be empty. Redacted from configuration logs.
+
+Serve the API over HTTPS through a TLS-terminating proxy. The ``/health``
+endpoint does not require authentication.
+
 .. py:data:: mo_message_url
    :type: str
 
@@ -98,6 +111,10 @@ Outbound message API
 .. http:post:: <base_url_path>/messages
 
    Send an outbound (mobile terminated) message.
+
+   Requires HTTP Basic authentication using :py:data:`auth_username` and
+   :py:data:`auth_password`. Missing or invalid credentials return HTTP 401 with
+   a ``WWW-Authenticate: Basic`` challenge.
 
    :<json str to: The address (e.g. MSISDN) to send the message to. If :py:data:`allow_expired_replies` is set, the ``to`` parameter is used as a fallback in case the value of the ``reply_to`` parameter does not resolve to an inbound message.
 
