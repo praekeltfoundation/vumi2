@@ -4,6 +4,7 @@ import cattrs
 from attrs import define, field
 from cattrs.gen import make_dict_structure_fn, override
 
+from vumi2.config import redact
 from vumi2.messages import (
     DeliveryStatus,
     Event,
@@ -132,8 +133,8 @@ class JunebugOutboundMessage:
     from_addr: str | None = None
     group: str | None = None
     reply_to: str | None = None
-    event_url: str | None = None
-    event_auth_token: str | None = None
+    event_url: str | None = field(default=None, repr=redact)
+    event_auth_token: str | None = field(default=None, repr=redact)
     priority: int = 1
     channel_data: dict[str, Any] = field(factory=dict)
 

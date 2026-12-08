@@ -7,6 +7,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 ### Fixed
 - Look up Turn Channels API outbound messages by `user_message_id` when forwarding events, so delivery reports and NACKs without `sent_message_id` are processed correctly.
 
+### Security
+
+- Fully redact AMQP and SMPP passwords, API authentication tokens, the Turn HMAC secret, AMQP URLs, and Sentry DSNs when logging configuration objects.
+- Redact HTTP header values outside a diagnostic allowlist in HTTP RPC and AAT USSD request, response, and timeout logs.
+- Remove message-content debug prints from the Unidecoder middleware.
+- Stop logging supplied and computed HMAC signatures in the Turn Channels API.
+- Redact passwords in SMPP PDU logs and response exception messages without changing transmitted packets.
+- Redact per-message Junebug event authentication tokens and callback URLs in request logs and outbound message representations.
+
 ## [0.3.3] - 2026-12-07
 ### Added
 - Add handling for failed delivery statuses

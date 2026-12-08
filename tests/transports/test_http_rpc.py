@@ -1,11 +1,126 @@
+import logging
 from typing import cast
+from unittest.mock import Mock
 
 import pytest
+from quart.datastructures import Headers
+from quart_trio import QuartTrio
 from quart_trio.testing.connections import TestHTTPConnection as QuartTestHTTPConnection
 from trio import open_memory_channel
+from werkzeug.datastructures import MultiDict
 
 from vumi2.messages import EventType, Message, MessageType, TransportType
 from vumi2.transports import HttpRpcTransport
+from vumi2.transports.httprpc.http_rpc import HttpRpcConfig, Request, Response
+
+
+@pytest.fixture
+def diagnostic_headers():
+    return {
+        "Content-Type": "text/plain",
+        "Cache-Control": "no-store,no-cache",
+        "Pragma": "no-cache",
+        "X-Request-Id": "2fd58565-85aa-4046-a3ed-ed5d302e3974",
+        "X-Forwarded-Proto": "https",
+        "X-Envoy-Expected-Rq-Timeout-Ms": "15000",
+        "X-Request-Start": "t=1796643528.849",
+    }
+
+
+@pytest.fixture
+def credential_headers(diagnostic_headers):
+    return Headers(
+        [
+            ("Authorization", "Bearer first-canary"),
+            ("aUtHoRiZaTiOn", "Bearer second-canary"),
+            ("Proxy-Authorization", "Basic proxy-canary"),
+            ("Cookie", "session=cookie-canary"),
+            ("Set-Cookie", "session=response-canary"),
+            ("X-Api-Key", "api-key-canary"),
+            ("X-Turn-Hook-Signature", "signature-canary"),
+            ("X-Custom-Credential", "custom-canary"),
+            ("Remote-Addr", "192.0.2.1"),
+            ("X-Forwarded-For", "192.0.2.2"),
+            ("X-Envoy-External-Address", "192.0.2.3"),
+            *diagnostic_headers.items(),
+        ]
+    )
+
+
+@pytest.mark.parametrize("response", [False, True])
+def test_header_representations_redact_credentials(
+    credential_headers, diagnostic_headers, response
+):
+    original = list(credential_headers)
+    if response:
+        obj = Response("body", 200, dict(credential_headers))
+    else:
+        obj = Request("GET", credential_headers, MultiDict(), "body")
+
+    rendered = repr(obj)
+    for name, value in credential_headers:
+        if name in diagnostic_headers:
+            assert value in rendered
+        else:
+            assert value not in rendered
+            assert name in rendered
+    assert "[REDACTED]" in rendered
+    assert list(credential_headers) == original
+
+
+@pytest.mark.parametrize("timeout", [False, True])
+async def test_http_header_logs_redact_credentials(
+    nursery,
+    monkeypatch,
+    autojump_clock,
+    caplog,
+    credential_headers,
+    diagnostic_headers,
+    timeout,
+):
+    # Exercise the HTTP methods directly without a broker or a listening server.
+    transport = HttpRpcTransport(nursery, Mock(), HttpRpcConfig(request_timeout=1))
+    transport.requests = {}
+    transport.results = {}
+    response_headers = {
+        "Set-Cookie": "session=outbound-cookie-canary",
+        "X-Custom-Credential": "outbound-custom-canary",
+        "Content-Type": "text/plain",
+    }
+
+    async def handle_inbound(message_id, r):
+        assert r.headers.getlist("Authorization") == [
+            "Bearer first-canary",
+            "Bearer second-canary",
+        ]
+        if not timeout:
+            transport.finish_request(message_id, "body", headers=response_headers)
+
+    monkeypatch.setattr(transport, "handle_raw_inbound_message", handle_inbound)
+    caplog.set_level(logging.DEBUG, logger="vumi2.transports.httprpc.http_rpc")
+    app = QuartTrio(__name__)
+    context = app.test_request_context("/http_rpc", headers=credential_headers.copy())
+    async with context:  # ty: ignore[invalid-context-manager]
+        result = await transport.inbound_request()
+
+    assert "Received request" in caplog.text
+    for value in diagnostic_headers.values():
+        assert value in caplog.text
+    assert "[REDACTED]" in caplog.text
+    for name, value in credential_headers:
+        if name not in diagnostic_headers:
+            assert value not in caplog.text
+    assert "outbound-cookie-canary" not in caplog.text
+    assert "outbound-custom-canary" not in caplog.text
+    if timeout:
+        assert "Timing out request" in caplog.text
+        assert result == ("", 504, {})
+    else:
+        assert "Finishing request" in caplog.text
+        assert result == ("body", 200, response_headers)
+        assert result[2] is response_headers
+    assert transport.requests == {}
+    assert transport.results == {}
 
 
 def msg_ch_pair(bufsize: int):

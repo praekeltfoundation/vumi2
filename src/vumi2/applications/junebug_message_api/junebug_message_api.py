@@ -1,6 +1,7 @@
 import json
 from http import HTTPStatus
 from logging import getLogger
+from typing import Any
 
 from attrs import define, field
 from httpx2 import AsyncClient
@@ -8,6 +9,7 @@ from quart import request
 from trio import move_on_after
 
 from vumi2.class_helpers import class_from_string
+from vumi2.config import redact
 from vumi2.messages import (
     Event,
     Message,
@@ -44,6 +46,16 @@ LOG_EV_URL_MISSING = "Cannot find event URL, missing user_message_id: %(event)s"
 logger = getLogger(__name__)
 
 
+def redact_outbound_message(message: dict[str, Any]) -> dict[str, Any]:
+    """Copy a request for logging, hiding callback credentials without changing it."""
+    redacted = message.copy()
+    # Callback URLs may contain credentials in userinfo or query parameters.
+    for secret_field in ("event_auth_token", "event_url"):
+        if secret_field in redacted:
+            redacted[secret_field] = "[REDACTED]"
+    return redacted
+
+
 @define(kw_only=True)
 class JunebugMessageApiConfig(BaseConfig):
     # AMQP connector name. This is also used as `transport_name` for non-reply
@@ -53,12 +65,12 @@ class JunebugMessageApiConfig(BaseConfig):
     # The URL to POST inbound messages to.
     mo_message_url: str
     # Authorization token to use for inbound message HTTP requests.
-    mo_message_url_auth_token: str | None = None
+    mo_message_url_auth_token: str | None = field(default=None, repr=redact)
 
     # The URL to POST events with no associated message info to.
     default_event_url: str | None = None
     # Authorization token to use for events with no associates message info.
-    default_event_auth_token: str | None = None
+    default_event_auth_token: str | None = field(default=None, repr=redact)
 
     # Base URL path for outbound message HTTP requests. This has "/messages"
     # appended to it. For compatibility with existing Junebug API clients, set
@@ -199,7 +211,9 @@ class JunebugMessageApi(BaseWorker):
                 except json.JSONDecodeError as e:
                     raise JsonDecodeError(str(e)) from e
 
-                logger.debug("Received outbound message: %s", msg_dict)
+                logger.debug(
+                    "Received outbound message: %s", redact_outbound_message(msg_dict)
+                )
 
                 jom = JunebugOutboundMessage.deserialise(
                     msg_dict, default_from=self.config.default_from_addr

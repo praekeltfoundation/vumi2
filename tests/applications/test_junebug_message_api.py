@@ -15,6 +15,7 @@ from werkzeug.datastructures import Headers, MultiDict
 
 from vumi2.applications import JunebugMessageApi
 from vumi2.applications.junebug_message_api.junebug_state_cache import EventHttpInfo
+from vumi2.applications.junebug_message_api.messages import JunebugOutboundMessage
 from vumi2.messages import (
     DeliveryStatus,
     Event,
@@ -564,13 +565,17 @@ async def test_forward_dr(jma_worker, http_server):
     assert req.body_json["message_id"] == "m-21"
 
 
-async def test_send_outbound(jma_worker, jma_ro):
+async def test_send_outbound(jma_worker, jma_ro, caplog):
     """
     An outbound message received over HTTP is forwarded over AMQP.
 
     We don't store anything if event_url is unset.
     """
     body = mkoutbound("foo")
+    caplog.set_level(
+        logging.DEBUG,
+        logger="vumi2.applications.junebug_message_api.junebug_message_api",
+    )
     with fail_after(2):
         response = await post_outbound(jma_worker, body)
         outbound = await jma_ro.consume_outbound()
@@ -599,6 +604,10 @@ async def test_send_outbound(jma_worker, jma_ro):
     assert outbound.content == "foo"
 
     assert await fetch_ehi(jma_worker, outbound.message_id) is None
+    [request_log] = [r for r in caplog.records if "Received outbound message" in r.msg]
+    assert "event_auth_token" not in request_log.getMessage()
+    assert "event_url" not in request_log.getMessage()
+    assert "'content': 'foo'" in request_log.getMessage()
 
 
 async def test_send_outbound_event_url(jma_worker, jma_ro, http_server):
@@ -637,14 +646,17 @@ async def test_send_outbound_event_url(jma_worker, jma_ro, http_server):
     assert ehi == EventHttpInfo(f"{http_server.bind}/event", None)
 
 
-async def test_send_outbound_event_auth(jma_worker, jma_ro, http_server):
+async def test_send_outbound_event_auth(jma_worker, jma_ro, http_server, caplog):
     """
     An outbound message with event_url and event_auth_token set stores event info.
     """
-    token = "token"  # noqa: S105 (This is a fake token.)
-    body = mkoutbound(
-        "foo", event_url=f"{http_server.bind}/event", event_auth_token=token
+    token = "callback-token-canary"  # noqa: S105 (This is a fake token.)
+    event_url = f"{http_server.bind}/event?key=callback-url-canary"
+    caplog.set_level(
+        logging.DEBUG,
+        logger="vumi2.applications.junebug_message_api.junebug_message_api",
     )
+    body = mkoutbound("foo", event_url=event_url, event_auth_token=token)
     with fail_after(2):
         response = await post_outbound(jma_worker, body)
         outbound = await jma_ro.consume_outbound()
@@ -673,7 +685,42 @@ async def test_send_outbound_event_auth(jma_worker, jma_ro, http_server):
     assert outbound.content == "foo"
 
     ehi = await fetch_ehi(jma_worker, outbound.message_id)
-    assert ehi == EventHttpInfo(f"{http_server.bind}/event", "token")
+    assert ehi == EventHttpInfo(event_url, token)
+
+    with fail_after(2):
+        async with handle_event(jma_worker, mkev(outbound.message_id, EventType.ACK)):
+            req = await http_server.receive_req()
+            await http_server.send_rsp(RspInfo())
+
+    assert req.headers["Authorization"] == f"Token {token}"
+    assert req.args["key"] == "callback-url-canary"
+    assert body["event_auth_token"] == token
+    assert body["event_url"] == event_url
+    assert token not in caplog.text
+    assert "callback-url-canary" not in caplog.text
+    [request_log] = [r for r in caplog.records if "Received outbound message" in r.msg]
+    assert "'event_auth_token': '[REDACTED]'" in request_log.getMessage()
+    assert "'event_url': '[REDACTED]'" in request_log.getMessage()
+    assert "'content': 'foo'" in request_log.getMessage()
+
+
+@pytest.mark.parametrize("token", [None, "short", "long-callback-token-canary"])
+def test_outbound_message_repr_redacts_callback_credentials(token):
+    event_url = "https://example:password-canary@example.org/events?key=url-key-canary"
+    message = JunebugOutboundMessage(
+        content="foo", to="+1234", event_url=event_url, event_auth_token=token
+    )
+
+    rendered = repr(message)
+    assert "event_url='[REDACTED]'" in rendered
+    assert "event_auth_token='[REDACTED]'" in rendered
+    assert "content='foo'" in rendered
+    assert "password-canary" not in rendered
+    assert "url-key-canary" not in rendered
+    if token is not None:
+        assert token not in rendered
+    assert message.event_url == event_url
+    assert message.event_auth_token == token
 
 
 async def test_send_outbound_invalid_json(jma_worker):

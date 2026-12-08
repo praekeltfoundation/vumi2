@@ -15,6 +15,7 @@ from trio import fail_after
 
 import vumi2.message_caches as message_caches
 from vumi2.cli import class_from_string
+from vumi2.config import redact
 from vumi2.messages import (
     Event,
     Message,
@@ -75,7 +76,7 @@ class TurnChannelsApiConfig(BaseConfig):
     turn_api_url: str
 
     # Auth token for requests to Turn.
-    auth_token: str
+    auth_token: str = field(repr=redact)
 
     # This is a required `Message` field, so we need to set it for non-reply
     # outbound messages.
@@ -96,7 +97,7 @@ class TurnChannelsApiConfig(BaseConfig):
     event_url_timeout: float = 10
 
     # Secret key used to sign outbound messages.
-    turn_hmac_secret: str
+    turn_hmac_secret: str = field(repr=redact)
 
     # Message cache for inbound reply lookup and outbound event correlation.
     message_cache_class: str = f"{message_caches.__name__}.MemoryMessageCache"
@@ -293,7 +294,6 @@ class TurnChannelsApi(BaseWorker):
 
     async def _verify_hmac(self, request_data: str) -> None:
         if self.config.turn_hmac_secret:
-            logger.info("Verifying HMAC signature")
             h = hmac.new(
                 self.config.turn_hmac_secret.encode(),
                 request_data.encode(),
@@ -301,9 +301,6 @@ class TurnChannelsApi(BaseWorker):
             ).digest()
             computed_signature = base64.b64encode(h).decode("utf-8")
             signature = request.headers.get("X-Turn-Hook-Signature", "")
-            logger.info(
-                f"Signature from Turn: {signature}.Computed: {computed_signature}"
-            )
             if not hmac.compare_digest(computed_signature, signature):
                 raise SignatureMismatchError()
 

@@ -2,8 +2,10 @@ import logging
 
 import pytest
 from smpp.pdu.operations import (  # type: ignore
+    BindReceiver,
     BindTransceiver,
     BindTransceiverResp,
+    BindTransmitter,
     DeliverSM,
     DeliverSMResp,
     EnquireLink,
@@ -169,14 +171,16 @@ async def smsc(server_stream) -> FakeSmsc:
     return FakeSmsc(server_stream)
 
 
-async def test_start(client: EsmeClient, smsc: FakeSmsc):
+async def test_start(client: EsmeClient, smsc: FakeSmsc, caplog):
     """Client should try to bind, and on binding, should start to send enquires"""
+    caplog.set_level(logging.DEBUG)
+    client.config.password = "pdu-pass"  # noqa: S105 (Dummy credential.)
     client.nursery.start_soon(client.start)
 
     bind_pdu = await smsc.receive_pdu()
     assert isinstance(bind_pdu, BindTransceiver)
     assert bind_pdu.params["system_id"] == b"smppclient1"
-    assert bind_pdu.params["password"] == b"password"
+    assert bind_pdu.params["password"] == b"pdu-pass"
     assert bind_pdu.params["interface_version"] == 34
 
     await smsc.send_pdu(BindTransceiverResp(seqNum=bind_pdu.seqNum))
@@ -185,6 +189,90 @@ async def test_start(client: EsmeClient, smsc: FakeSmsc):
     assert isinstance(enquire_pdu, EnquireLink)
 
     await smsc.send_pdu(EnquireLinkResp(seqNum=enquire_pdu.seqNum))
+    assert "Sending PDU" in caplog.text
+    assert "password: '[REDACTED]'" in caplog.text
+    assert "pdu-pass" not in caplog.text
+    assert client.config.password == "pdu-pass"  # noqa: S105 (Dummy credential.)
+
+
+@pytest.mark.parametrize("pdu_class", [BindReceiver, BindTransmitter, BindTransceiver])
+async def test_received_bind_password_redacted(client, caplog, monkeypatch, pdu_class):
+    caplog.set_level(logging.DEBUG)
+    pdu = pdu_class(
+        seqNum=42,
+        system_id="test-client",
+        password="pdu-pass",  # noqa: S106
+    )
+    original_params = pdu.params
+
+    async def handle_bind(received):
+        assert received is pdu
+        assert received.params["password"] == b"pdu-pass"
+
+    monkeypatch.setattr(
+        client, f"handle_{pdu.commandId.name}", handle_bind, raising=False
+    )
+    await client.handle_pdu(pdu)
+
+    assert "Received PDU" in caplog.text
+    assert "sequence_number: 42" in caplog.text
+    assert "system_id: b'test-client'" in caplog.text
+    assert "password: '[REDACTED]'" in caplog.text
+    assert "pdu-pass" not in caplog.text
+    assert pdu.params is original_params
+    assert pdu.params["password"] == b"pdu-pass"
+
+
+async def test_bind_response_log_redacts_password(client, caplog, monkeypatch):
+    response = BindTransceiverResp(
+        seqNum=1,
+        system_id="smsc",
+        password="pdu-pass",  # noqa: S106
+    )
+
+    async def send_pdu(pdu):
+        return response
+
+    monkeypatch.setattr(client, "send_pdu", send_pdu)
+    caplog.set_level(logging.INFO)
+    assert await client.bind("test-client", "pdu-pass") is response
+    assert "SMPP bound with response" in caplog.text
+    assert "password: '[REDACTED]'" in caplog.text
+    assert "pdu-pass" not in caplog.text
+    assert response.params["password"] == b"pdu-pass"
+
+
+@pytest.mark.parametrize(
+    ("response_class", "status", "error"),
+    [
+        (EnquireLinkResp, CommandStatus.ESME_RX_P_APPN, "error response"),
+        (BindTransceiverResp, CommandStatus.ESME_ROK, "incorrect type"),
+    ],
+)
+async def test_response_exception_redacts_password(
+    client, smsc, caplog, response_class, status, error
+):
+    await smsc.start_and_bind(client)
+    response = response_class(
+        seqNum=42,
+        status=status,
+        password="pdu-pass",  # noqa: S106
+    )
+
+    async def respond():
+        await smsc.receive_pdu()
+        # Inject a decoded response so unexpected parameters reach the error path.
+        await client.handle_pdu(response)
+
+    caplog.set_level(logging.DEBUG)
+    client.nursery.start_soon(respond)
+    with pytest.raises(EsmeResponseStatusError, match=error) as exc:
+        await client.send_pdu(EnquireLink(seqNum=42))
+
+    assert "password: '[REDACTED]'" in str(exc.value)
+    assert "pdu-pass" not in str(exc.value)
+    assert "pdu-pass" not in caplog.text
+    assert response.params["password"] == b"pdu-pass"
 
 
 async def test_bind_timeout(client: EsmeClient, autojump_clock):
@@ -249,10 +337,14 @@ async def test_send_pdu_wrong_response(client: EsmeClient, smsc: FakeSmsc):
 
 async def test_handle_pdu_invalid_type(client: EsmeClient, caplog):
     """Only data requests and responses should be sent by the server"""
-    pdu = Outbind(seqNum=1)
+    caplog.set_level(logging.DEBUG)
+    pdu = Outbind(seqNum=1, system_id="smsc", password="pdu-pass")  # noqa: S106
     await client.handle_pdu(pdu)
     [log] = [log for log in caplog.records if log.levelno >= logging.WARNING]
     assert "Unknown PDU type" in log.getMessage()
+    assert "password: '[REDACTED]'" in log.getMessage()
+    assert "pdu-pass" not in caplog.text
+    assert pdu.params["password"] == b"pdu-pass"
 
 
 async def test_handle_pdu_unknown_command(client: EsmeClient, caplog, smsc):

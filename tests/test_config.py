@@ -2,17 +2,102 @@ import logging
 import os
 from argparse import Namespace
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 from cattrs import ClassValidationError
 
+from vumi2.applications.junebug_message_api.junebug_message_api import (
+    JunebugMessageApiConfig,
+)
+from vumi2.applications.turn_channels_api.turn_channels_api import TurnChannelsApiConfig
 from vumi2.config import (
     BaseConfig,
     load_config,
     load_config_from_cli,
     load_config_from_environment,
+    redact,
     structure,
 )
+from vumi2.transports.smpp.smpp import SmppTransceiverTransportConfig
+from vumi2.workers import BaseWorker
+
+
+@pytest.mark.parametrize(
+    "value",
+    [None, "", "short", "123456789012wxyz", "a" * 100 + "wxyz", 123, b"secret"],
+)
+def test_redact_always_hides_entire_value(value):
+    assert redact(value) == "'[REDACTED]'"
+
+
+@pytest.mark.parametrize(
+    ("config_class", "required", "secret_field"),
+    [
+        (BaseConfig, {}, "amqp_url"),
+        (BaseConfig, {}, "sentry_dsn"),
+        (SmppTransceiverTransportConfig, {}, "password"),
+        (
+            JunebugMessageApiConfig,
+            {"connector_name": "test", "mo_message_url": "https://example.org"},
+            "mo_message_url_auth_token",
+        ),
+        (
+            JunebugMessageApiConfig,
+            {"connector_name": "test", "mo_message_url": "https://example.org"},
+            "default_event_auth_token",
+        ),
+        (
+            TurnChannelsApiConfig,
+            {
+                "connector_name": "test",
+                "turn_api_url": "https://example.org",
+                "auth_token": "",
+                "turn_hmac_secret": "",
+                "default_from_addr": "12345",
+            },
+            "auth_token",
+        ),
+        (
+            TurnChannelsApiConfig,
+            {
+                "connector_name": "test",
+                "turn_api_url": "https://example.org",
+                "auth_token": "",
+                "turn_hmac_secret": "",
+                "default_from_addr": "12345",
+            },
+            "turn_hmac_secret",
+        ),
+    ],
+)
+def test_secret_config_representation(config_class, required, secret_field, caplog):
+    secret = "credential-canary-94"  # noqa: S105 (Dummy credential.)
+    config = structure({**required, secret_field: secret}, config_class)
+
+    with caplog.at_level(logging.INFO):
+        logging.getLogger(__name__).info("Config: %s / %r", config, config)
+
+    assert secret not in caplog.text
+    assert secret not in str(config)
+    assert secret not in repr(config)
+    assert f"{secret_field}='[REDACTED]'" in caplog.text
+    assert "worker_concurrency=20" in caplog.text
+    assert getattr(config, secret_field) == secret
+
+
+async def test_worker_startup_redacts_nested_config(nursery, caplog):
+    secret = "nested-credential-canary-94"  # noqa: S105 (Dummy credential.)
+    config = structure({"amqp": {"password": secret}}, BaseConfig)
+
+    with caplog.at_level(logging.INFO):
+        worker = BaseWorker(nursery, Mock(), config)
+
+    assert "Starting BaseWorker worker with config" in caplog.text
+    assert "password='[REDACTED]'" in caplog.text
+    assert "hostname='127.0.0.1'" in caplog.text
+    assert secret not in caplog.text
+    assert worker.config.amqp.password == secret
 
 
 def deserialise(config: dict) -> BaseConfig:
