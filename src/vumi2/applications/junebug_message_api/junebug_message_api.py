@@ -8,6 +8,7 @@ from quart import request
 from trio import move_on_after
 
 from vumi2.class_helpers import class_from_string
+from vumi2.config import redact
 from vumi2.messages import (
     Event,
     Message,
@@ -53,12 +54,12 @@ class JunebugMessageApiConfig(BaseConfig):
     # The URL to POST inbound messages to.
     mo_message_url: str
     # Authorization token to use for inbound message HTTP requests.
-    mo_message_url_auth_token: str | None = None
+    mo_message_url_auth_token: str | None = field(default=None, repr=redact)
 
     # The URL to POST events with no associated message info to.
     default_event_url: str | None = None
     # Authorization token to use for events with no associates message info.
-    default_event_auth_token: str | None = None
+    default_event_auth_token: str | None = field(default=None, repr=redact)
 
     # Base URL path for outbound message HTTP requests. This has "/messages"
     # appended to it. For compatibility with existing Junebug API clients, set

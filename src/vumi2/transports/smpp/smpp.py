@@ -1,10 +1,11 @@
 from logging import getLogger
 
 from async_amqp import AmqpProtocol  # type: ignore
-from attrs import Factory, define
+from attrs import Factory, define, field
 from trio import MemoryReceiveChannel, Nursery, open_memory_channel, open_tcp_stream
 
 from vumi2.class_helpers import class_from_string
+from vumi2.config import redact
 from vumi2.messages import Event, Message, MessageType
 from vumi2.workers import BaseConfig, BaseWorker
 
@@ -19,7 +20,7 @@ class SmppTransceiverTransportConfig(BaseConfig):
     host: str = "localhost"
     port: int = 2775
     system_id: str = "smppclient1"
-    password: str = "password"  # noqa: S105 (Hardcoded default password is okay.)
+    password: str = field(default="password", repr=redact)
     system_type: str | None = None
     interface_version: int = 34
     address_range: str | None = None

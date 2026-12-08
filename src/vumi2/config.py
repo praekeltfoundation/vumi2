@@ -12,7 +12,7 @@ from typing import (
 )
 
 import yaml
-from attrs import Attribute, AttrsInstance, Factory, define, fields
+from attrs import Attribute, AttrsInstance, Factory, define, field, fields
 from attrs import has as is_attrs
 from cattrs import Converter, transform_error
 
@@ -47,21 +47,32 @@ def structure_config(
     return structure(config, get_config_class(obj))
 
 
+def redact(_value: object) -> str:
+    """An attrs field repr that hides the entire value without changing it.
+
+    Mark secret config fields explicitly, e.g. password: str = field(repr=redact).
+    This protects str/repr formatting and logging with %s/%r, including nested
+    attrs configs. Direct attribute logging and conversion to dictionaries bypass
+    this protection; the original values remain available for authentication.
+    """
+    return repr("[REDACTED]")
+
+
 @define
 class AmqpConfig:
     hostname: str = "127.0.0.1"
     port: int = 5672
     username: str = "guest"
-    password: str = "guest"  # noqa: S105 (Hardcoded default password is okay.)
+    password: str = field(default="guest", repr=redact)
     vhost: str = "/"
 
 
 @define
 class BaseConfig:
     amqp: AmqpConfig = Factory(AmqpConfig)
-    amqp_url: str = ""
+    amqp_url: str = field(default="", repr=redact)
     worker_concurrency: int = 20
-    sentry_dsn: str | None = None
+    sentry_dsn: str | None = field(default=None, repr=redact)
     http_bind: str | None = None
     log_level: str = "INFO"
     middlewares: list[dict] = Factory(list)
@@ -75,14 +86,16 @@ def walk_config_class(
 ) -> dict[str, Any]:
     result: dict[str, Any] = {}
 
-    for field in fields(cls):
-        if field.type and is_attrs(field.type):
+    for config_field in fields(cls):
+        if config_field.type and is_attrs(config_field.type):
             # For nested configs we always include the dict, even if it's empty.
-            result[field.name] = walk_config_class(field.type, fn, *prefix, field.name)
+            result[config_field.name] = walk_config_class(
+                config_field.type, fn, *prefix, config_field.name
+            )
         else:
             # For individual fields, we ignore any `None` values.
-            if (value := fn(field, prefix)) is not None:
-                result[field.name] = value
+            if (value := fn(config_field, prefix)) is not None:
+                result[config_field.name] = value
     return result
 
 

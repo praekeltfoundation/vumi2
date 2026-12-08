@@ -15,6 +15,7 @@ from trio import fail_after
 
 import vumi2.message_caches as message_caches
 from vumi2.cli import class_from_string
+from vumi2.config import redact
 from vumi2.messages import (
     Event,
     Message,
@@ -75,7 +76,7 @@ class TurnChannelsApiConfig(BaseConfig):
     turn_api_url: str
 
     # Auth token for requests to Turn.
-    auth_token: str
+    auth_token: str = field(repr=redact)
 
     # This is a required `Message` field, so we need to set it for non-reply
     # outbound messages.
@@ -96,7 +97,7 @@ class TurnChannelsApiConfig(BaseConfig):
     event_url_timeout: float = 10
 
     # Secret key used to sign outbound messages.
-    turn_hmac_secret: str
+    turn_hmac_secret: str = field(repr=redact)
 
     # Message cache for inbound reply lookup and outbound event correlation.
     message_cache_class: str = f"{message_caches.__name__}.MemoryMessageCache"
