@@ -14,6 +14,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - Remove message-content debug prints from the Unidecoder middleware.
 - Stop logging supplied and computed HMAC signatures in the Turn Channels API.
 - Redact passwords in SMPP PDU logs and response exception messages without changing transmitted packets.
+- Redact per-message Junebug event authentication tokens and callback URLs in request logs and outbound message representations.
 
 ## [0.3.3] - 2026-12-07
 ### Added

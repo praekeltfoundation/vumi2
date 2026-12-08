@@ -1,6 +1,7 @@
 import json
 from http import HTTPStatus
 from logging import getLogger
+from typing import Any
 
 from attrs import define, field
 from httpx2 import AsyncClient
@@ -43,6 +44,16 @@ LOG_EV_HTTP_TIMEOUT = (
 LOG_EV_URL_MISSING = "Cannot find event URL, missing user_message_id: %(event)s"
 
 logger = getLogger(__name__)
+
+
+def redact_outbound_message(message: dict[str, Any]) -> dict[str, Any]:
+    """Copy a request for logging, hiding callback credentials without changing it."""
+    redacted = message.copy()
+    # Callback URLs may contain credentials in userinfo or query parameters.
+    for secret_field in ("event_auth_token", "event_url"):
+        if secret_field in redacted:
+            redacted[secret_field] = "[REDACTED]"
+    return redacted
 
 
 @define(kw_only=True)
@@ -200,7 +211,9 @@ class JunebugMessageApi(BaseWorker):
                 except json.JSONDecodeError as e:
                     raise JsonDecodeError(str(e)) from e
 
-                logger.debug("Received outbound message: %s", msg_dict)
+                logger.debug(
+                    "Received outbound message: %s", redact_outbound_message(msg_dict)
+                )
 
                 jom = JunebugOutboundMessage.deserialise(
                     msg_dict, default_from=self.config.default_from_addr
