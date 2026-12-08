@@ -13,6 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - Redact HTTP header values outside a diagnostic allowlist in HTTP RPC and AAT USSD request, response, and timeout logs.
 - Remove message-content debug prints from the Unidecoder middleware.
 - Stop logging supplied and computed HMAC signatures in the Turn Channels API.
+- Redact passwords in SMPP PDU logs and response exception messages without changing transmitted packets.
 
 ## [0.3.3] - 2026-12-07
 ### Added

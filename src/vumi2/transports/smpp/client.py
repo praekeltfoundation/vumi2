@@ -1,3 +1,4 @@
+from copy import copy
 from io import BytesIO
 from logging import getLogger
 from typing import TYPE_CHECKING, cast
@@ -46,6 +47,17 @@ logger = getLogger(__name__)
 
 if TYPE_CHECKING:  # pragma: no cover
     from .smpp import SmppTransceiverTransportConfig
+
+
+def redact_pdu(pdu: PDU | None) -> str:
+    """Format a PDU without passwords, preserving the original for transmission."""
+    if pdu is None:
+        return repr(None)
+    redacted = copy(pdu)
+    redacted.params = pdu.params.copy()
+    if "password" in redacted.params:
+        redacted.params["password"] = "[REDACTED]"  # noqa: S105 (Redaction marker.)
+    return repr(redacted)
 
 
 class EsmeClientError(Exception):
@@ -154,7 +166,7 @@ class EsmeClient:
 
         Sends responses back to the task that made the request.
         """
-        logger.debug("Received PDU %s", pdu)
+        logger.debug("Received PDU %s", redact_pdu(pdu))
         # Requests must go to the handler functions
         if isinstance(pdu, PDURequest):
             command_name = pdu.commandId.name
@@ -175,7 +187,7 @@ class EsmeClient:
             async with send_channel:
                 await send_channel.send(pdu)
         else:
-            logger.warning("Unknown PDU type, ignoring %s", pdu)
+            logger.warning("Unknown PDU type, ignoring %s", redact_pdu(pdu))
 
     @staticmethod
     def extract_pdu(data: bytearray) -> bytearray | None:
@@ -221,7 +233,7 @@ class EsmeClient:
             bind_response = await self.send_pdu(pdu)
         if cancel_scope.cancelled_caught:
             raise BindTimeout()
-        logger.info("SMPP bound with response %s", bind_response)
+        logger.info("SMPP bound with response %s", redact_pdu(bind_response))
         return bind_response
 
     async def send_pdu(
@@ -230,7 +242,7 @@ class EsmeClient:
         """
         Sends the PDU, waits for, and returns the response PDU
         """
-        logger.debug("Sending PDU %s", pdu)
+        logger.debug("Sending PDU %s", redact_pdu(pdu))
 
         if isinstance(pdu, PDUResponse):
             await self.pdu_send_channel.send(pdu)
@@ -245,10 +257,12 @@ class EsmeClient:
 
         async for response in receive_channel:
             if check_response and response.status != CommandStatus.ESME_ROK:
-                raise EsmeResponseStatusError(f"Received error response {response}")
+                raise EsmeResponseStatusError(
+                    f"Received error response {redact_pdu(response)}"
+                )
             if not isinstance(response, pdu.requireAck):
                 raise EsmeResponseStatusError(
-                    f"Received response of incorrect type {response}"
+                    f"Received response of incorrect type {redact_pdu(response)}"
                 )
             return response
 
